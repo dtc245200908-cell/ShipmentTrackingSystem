@@ -52,3 +52,5 @@ Chạy các lệnh sau trong PowerShell:
 ## 7. Tiến độ
 
 Dự án được triển khai trong 9 tuần. Chi tiết tại docs/weekly-progress.md.
+
+Distributed Shipment Tracking System - .NET 10

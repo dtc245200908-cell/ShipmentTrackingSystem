@@ -9,8 +9,8 @@
 - [x] Tạo 3 project kiểm thử.
 - [x] Thiết lập quan hệ tham chiếu.
 - [x] Build solution thành công.
-- [ ] Hoàn thiện cấu hình và tài liệu.
-- [ ] Khởi tạo Git và repository GitHub riêng.
+- [x] Hoàn thiện cấu hình và tài liệu.
+- [x] Khởi tạo Git và repository GitHub riêng.
 
 ## Tuần 2 – Domain, Database và Persistence
 - [ ] Thiết kế entity.
@@ -62,3 +62,4 @@
 - [ ] Hướng dẫn triển khai.
 - [ ] Chuẩn bị demo.
 - [ ] Kiểm tra GitHub và mã nguồn bàn giao.
+

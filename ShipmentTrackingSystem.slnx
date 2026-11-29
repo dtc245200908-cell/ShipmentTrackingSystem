@@ -1,0 +1,17 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Customer.Client/Customer.Client.csproj" />
+    <Project Path="src/Notification.Service/Notification.Service.csproj" />
+    <Project Path="src/Operator.Client/Operator.Client.csproj" />
+    <Project Path="src/Shared.Contracts/Shared.Contracts.csproj" />
+    <Project Path="src/Tracking.Api/Tracking.Api.csproj" />
+    <Project Path="src/Tracking.Application/Tracking.Application.csproj" />
+    <Project Path="src/Tracking.Domain/Tracking.Domain.csproj" />
+    <Project Path="src/Tracking.Infrastructure/Tracking.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Notification.UnitTests/Notification.UnitTests.csproj" />
+    <Project Path="tests/Tracking.IntegrationTests/Tracking.IntegrationTests.csproj" />
+    <Project Path="tests/Tracking.UnitTests/Tracking.UnitTests.csproj" />
+  </Folder>
+</Solution>

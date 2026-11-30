@@ -1,4 +1,5 @@
-﻿@rendermode InteractiveServer
+
+@rendermode InteractiveServer
 @page "/"
 @using System.Net
 @using System.Net.Http
@@ -13,7 +14,7 @@
          style="background: linear-gradient(120deg, #123c69, #2878b5);">
         <h1 class="fw-bold">Shipment Tracking</h1>
         <p class="mb-0">
-            Hệ thống quản lý và theo dõi hành trình bưu gửi
+            Hệ thống theo dõi bưu gửi
         </p>
     </div>
 
@@ -138,8 +139,7 @@
                     <div class="col-12">
                         <small class="text-muted">Thời điểm tạo</small>
                         <p>
-                            @shipment.CreatedAt.ToLocalTime()
-                                .ToString("dd/MM/yyyy HH:mm:ss")
+                            @(shipment.CreatedAt.ToOffset(TimeSpan.FromHours(7)).ToString("dd/MM/yyyy HH:mm:ss"))
                         </p>
                     </div>
 

@@ -1,0 +1,61 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: shipment-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-shipment_tracking}
+      POSTGRES_USER: ${POSTGRES_USER:-shipment_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Please set POSTGRES_PASSWORD in .env}
+    ports:
+      - "5433:5432"
+    volumes:
+      - shipment_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - shipment-network
+
+  tracking-api:
+    image: shipment-tracking-api:dev
+    build:
+      context: .
+      dockerfile: src/Tracking.Api/Dockerfile
+    container_name: shipment-tracking-api
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_HTTP_PORTS: "8080"
+    ports:
+      - "5100:8080"
+    networks:
+      - shipment-network
+
+  shipment-web:
+    image: shipment-web:dev
+    build:
+      context: .
+      dockerfile: src/Shipment.Web/Dockerfile
+    container_name: shipment-web
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_HTTP_PORTS: "8080"
+      TrackingApi__BaseUrl: "http://tracking-api:8080"
+    ports:
+      - "5200:8080"
+    depends_on:
+      - tracking-api
+    networks:
+      - shipment-network
+
+networks:
+  shipment-network:
+    name: shipment-network
+
+volumes:
+  shipment_postgres_data:
+    name: shipment_postgres_data

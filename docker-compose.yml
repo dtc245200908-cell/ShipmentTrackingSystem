@@ -29,6 +29,10 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       ASPNETCORE_HTTP_PORTS: "8080"
+      ConnectionStrings__TrackingDatabase: "Host=postgres;Port=5432;Database=${POSTGRES_DB:-shipment_tracking};Username=${POSTGRES_USER:-shipment_user};Password=${POSTGRES_PASSWORD:?Please set POSTGRES_PASSWORD in .env}"
+    depends_on:
+      postgres:
+        condition: service_healthy
     ports:
       - "5100:8080"
     networks:

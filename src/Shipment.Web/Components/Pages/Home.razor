@@ -1,10 +1,12 @@
-
-@rendermode InteractiveServer
 @page "/"
+@rendermode InteractiveServer
 @using System.Net
 @using System.Net.Http
 @using System.Net.Http.Json
+@using Microsoft.AspNetCore.SignalR.Client
+@implements IAsyncDisposable
 @inject IHttpClientFactory HttpClientFactory
+@inject IConfiguration Configuration
 
 <PageTitle>Shipment Tracking</PageTitle>
 
@@ -13,9 +15,7 @@
     <div class="p-4 mb-4 rounded-4 text-white"
          style="background: linear-gradient(120deg, #123c69, #2878b5);">
         <h1 class="fw-bold">Shipment Tracking</h1>
-        <p class="mb-0">
-            Hệ thống theo dõi bưu gửi
-        </p>
+        <p class="mb-0">Hệ thống theo dõi bưu gửi</p>
     </div>
 
     <div class="row g-4">
@@ -85,11 +85,27 @@
 
     </div>
 
-    <!-- Thông báo lỗi -->
+    <!-- Thông báo lỗi REST -->
     @if (!string.IsNullOrWhiteSpace(errorMessage))
     {
         <div class="alert alert-danger mt-4">
             @errorMessage
+        </div>
+    }
+
+    <!-- Thông báo SignalR -->
+    @if (!string.IsNullOrWhiteSpace(signalRMessage))
+    {
+        <div class="alert alert-info mt-4">
+            <strong>Thông báo thời gian thực:</strong>
+            @signalRMessage
+        </div>
+    }
+
+    @if (!string.IsNullOrWhiteSpace(signalRError))
+    {
+        <div class="alert alert-warning mt-4">
+            @signalRError
         </div>
     }
 
@@ -158,22 +174,159 @@
 
     private string createMessage = string.Empty;
     private string errorMessage = string.Empty;
+    private string signalRMessage = string.Empty;
+    private string signalRError = string.Empty;
 
     private bool isCreating;
     private bool isSearching;
 
     private ShipmentDto? shipment;
 
+    private HubConnection? hubConnection;
+    private string? watchedTrackingCode;
+
+    protected override void OnInitialized()
+    {
+        var apiBaseUrl = (
+            Configuration["TrackingApi:BaseUrl"]
+            ?? "http://localhost:5100"
+        ).TrimEnd('/');
+
+        hubConnection = new HubConnectionBuilder()
+            .WithUrl($"{apiBaseUrl}/hubs/shipments")
+            .WithAutomaticReconnect()
+            .Build();
+
+        // Nhận thông báo trạng thái từ Tracking API.
+        hubConnection.On<ShipmentStatusMessage>(
+            "ShipmentStatusChanged",
+            async message =>
+            {
+                await InvokeAsync(() =>
+                {
+                    if (shipment is null ||
+                        !string.Equals(
+                            shipment.TrackingCode,
+                            message.TrackingCode,
+                            StringComparison.OrdinalIgnoreCase))
+                    {
+                        return;
+                    }
+
+                    // Cập nhật giao diện ngay khi nhận thông báo.
+                    shipment = shipment with
+                    {
+                        Status = message.Status,
+                        CurrentLocation = message.CurrentLocation
+                    };
+
+                    signalRMessage =
+                        $"Bưu gửi {message.TrackingCode} đã cập nhật trạng thái: {message.Status}.";
+
+                    signalRError = string.Empty;
+                    StateHasChanged();
+                });
+            });
+
+        // Sau khi kết nối lại, đăng ký lại nhóm theo dõi.
+        hubConnection.Reconnected += async _ =>
+        {
+            if (!string.IsNullOrWhiteSpace(watchedTrackingCode))
+            {
+                await hubConnection.InvokeAsync(
+                    "WatchShipment",
+                    watchedTrackingCode
+                );
+            }
+
+            await InvokeAsync(() =>
+            {
+                signalRMessage = "Đã kết nối lại SignalR thành công.";
+                signalRError = string.Empty;
+                StateHasChanged();
+            });
+        };
+
+        hubConnection.Closed += async _ =>
+        {
+            await InvokeAsync(() =>
+            {
+                signalRError =
+                    "Kết nối SignalR đã đóng. Hãy tra cứu lại bưu gửi để kết nối.";
+                StateHasChanged();
+            });
+        };
+    }
+
+    // Kết nối SignalR và đăng ký theo dõi mã bưu gửi.
+    private async Task WatchShipmentAsync(string code)
+    {
+        if (hubConnection is null)
+        {
+            signalRError = "SignalR chưa được khởi tạo.";
+            return;
+        }
+
+        try
+        {
+            if (hubConnection.State == HubConnectionState.Disconnected)
+            {
+                await hubConnection.StartAsync();
+            }
+
+            if (hubConnection.State != HubConnectionState.Connected)
+            {
+                signalRError = "Không thể thiết lập kết nối SignalR.";
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(watchedTrackingCode))
+            {
+                if (string.Equals(
+                    watchedTrackingCode,
+                    code,
+                    StringComparison.OrdinalIgnoreCase))
+                {
+                    signalRMessage =
+                        $"Đang theo dõi bưu gửi {code} theo thời gian thực.";
+                    return;
+                }
+
+                await hubConnection.InvokeAsync(
+                    "StopWatchingShipment",
+                    watchedTrackingCode
+                );
+            }
+
+            await hubConnection.InvokeAsync("WatchShipment", code);
+
+            watchedTrackingCode = code;
+
+            signalRMessage =
+                $"Đang theo dõi bưu gửi {code} theo thời gian thực.";
+
+            signalRError = string.Empty;
+        }
+        catch (Exception)
+        {
+            signalRError =
+                "Không thể kết nối SignalR. Vui lòng kiểm tra Tracking API.";
+        }
+    }
+
     private async Task CreateShipmentAsync()
     {
         createMessage = string.Empty;
         errorMessage = string.Empty;
+        signalRMessage = string.Empty;
+        signalRError = string.Empty;
         shipment = null;
 
         if (string.IsNullOrWhiteSpace(senderName) ||
             string.IsNullOrWhiteSpace(recipientName))
         {
-            errorMessage = "Vui lòng nhập đầy đủ người gửi và người nhận.";
+            errorMessage =
+                "Vui lòng nhập đầy đủ người gửi và người nhận.";
             return;
         }
 
@@ -218,6 +371,9 @@
             createMessage =
                 "Tạo bưu gửi thành công! Mã theo dõi: "
                 + shipment.TrackingCode;
+
+            // Tự động theo dõi bưu gửi vừa tạo.
+            await WatchShipmentAsync(shipment.TrackingCode);
         }
         catch (HttpRequestException)
         {
@@ -235,6 +391,8 @@
         shipment = null;
         errorMessage = string.Empty;
         createMessage = string.Empty;
+        signalRMessage = string.Empty;
+        signalRError = string.Empty;
 
         if (string.IsNullOrWhiteSpace(trackingCode))
         {
@@ -269,7 +427,11 @@
             if (shipment is null)
             {
                 errorMessage = "Không đọc được dữ liệu bưu gửi.";
+                return;
             }
+
+            // Đăng ký nhận thông báo cho mã vừa tra cứu.
+            await WatchShipmentAsync(shipment.TrackingCode);
         }
         catch (HttpRequestException)
         {
@@ -280,6 +442,32 @@
         {
             isSearching = false;
         }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (hubConnection is null)
+        {
+            return;
+        }
+
+        try
+        {
+            if (hubConnection.State == HubConnectionState.Connected &&
+                !string.IsNullOrWhiteSpace(watchedTrackingCode))
+            {
+                await hubConnection.InvokeAsync(
+                    "StopWatchingShipment",
+                    watchedTrackingCode
+                );
+            }
+        }
+        catch
+        {
+            // Bỏ qua lỗi khi đóng kết nối.
+        }
+
+        await hubConnection.DisposeAsync();
     }
 
     private record CreateShipmentRequest(
@@ -294,6 +482,13 @@
         string Status,
         string? CurrentLocation,
         DateTimeOffset CreatedAt
+    );
+
+    private record ShipmentStatusMessage(
+        string TrackingCode,
+        string Status,
+        string? CurrentLocation,
+        DateTimeOffset UpdatedAt
     );
 
     private record ApiError(

@@ -4,6 +4,7 @@
     <Project Path="src/Notification.Service/Notification.Service.csproj" />
     <Project Path="src/Operator.Client/Operator.Client.csproj" />
     <Project Path="src/Shared.Contracts/Shared.Contracts.csproj" />
+    <Project Path="src/Shipment.Web/Shipment.Web.csproj" />
     <Project Path="src/Tracking.Api/Tracking.Api.csproj" />
     <Project Path="src/Tracking.Application/Tracking.Application.csproj" />
     <Project Path="src/Tracking.Domain/Tracking.Domain.csproj" />

@@ -3,8 +3,15 @@ using Microsoft.EntityFrameworkCore;
 using Tracking.Api.Hubs;
 using Tracking.Application.Interfaces;
 using Tracking.Domain.Entities;
+using ShipmentEntity = Tracking.Domain.Entities.Shipment;
 using Tracking.Infrastructure.Data;
 using Tracking.Infrastructure.Repositories;
+using Grpc.Core;
+using Grpc.Net.Client;
+using ShipmentStatusGrpcClient =
+    global::Shipment.Contracts.ShipmentStatusService.ShipmentStatusServiceClient;
+using GrpcUpdateShipmentStatusRequest =
+    global::Shipment.Contracts.UpdateShipmentStatusRequest;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -24,16 +31,25 @@ builder.Services.AddDbContext<TrackingDbContext>(options =>
 
 builder.Services.AddScoped<IShipmentRepository, ShipmentRepository>();
 
+// Đăng ký kết nối đến Shipment gRPC Server.
+var grpcAddress =
+    builder.Configuration["Grpc:ShipmentServiceUrl"]
+    ?? throw new InvalidOperationException(
+        "Chưa cấu hình Grpc:ShipmentServiceUrl."
+    );
+
+builder.Services.AddSingleton(_ =>
+    GrpcChannel.ForAddress(grpcAddress)
+);
+
+builder.Services.AddSingleton(serviceProvider =>
+    new ShipmentStatusGrpcClient(
+        serviceProvider.GetRequiredService<GrpcChannel>()
+    )
+);
 var app = builder.Build();
 
-var allowedStatuses = new[]
-{
-    "Created",
-    "InTransit",
-    "AtHub",
-    "Delivered",
-    "Failed"
-};
+
 
 // 1. Kiểm tra API.
 app.MapGet("/", () =>
@@ -66,8 +82,8 @@ app.MapPost("/shipments", async (
 
     var createdAt = DateTimeOffset.UtcNow;
 
-    var shipment = new Shipment
-    {
+    var shipment = new ShipmentEntity
+{
         TrackingCode = trackingCode,
         SenderName = request.SenderName.Trim(),
         RecipientName = request.RecipientName.Trim(),
@@ -164,93 +180,95 @@ app.MapPost(
     async (
         string trackingCode,
         UpdateShipmentStatusRequest request,
-        IShipmentRepository repository,
-        IHubContext<ShipmentHub> hubContext) =>
+        ShipmentStatusGrpcClient grpcClient,
+        IHubContext<ShipmentHub> hubContext,
+        CancellationToken cancellationToken) =>
 {
-    if (string.IsNullOrWhiteSpace(request.Status))
+    try
     {
-        return Results.BadRequest(
-            new ApiError(
-                "INVALID_STATUS",
-                "Vui lòng nhập trạng thái bưu gửi."
-            )
+        var grpcRequest = new GrpcUpdateShipmentStatusRequest
+        {
+            TrackingCode = trackingCode,
+            Status = request.Status ?? "",
+            Location = request.Location ?? ""
+        };
+
+        var response = await grpcClient.UpdateShipmentStatusAsync(
+            grpcRequest,
+            deadline: DateTime.UtcNow.AddSeconds(5),
+            cancellationToken: cancellationToken
         );
-    }
 
-    var normalizedStatus = allowedStatuses.FirstOrDefault(status =>
-        status.Equals(
-            request.Status.Trim(),
-            StringComparison.OrdinalIgnoreCase
-        )
-    );
+        var currentLocation =
+            string.IsNullOrWhiteSpace(response.CurrentLocation)
+                ? null
+                : response.CurrentLocation;
 
-    if (normalizedStatus is null)
-    {
-        return Results.BadRequest(
-            new ApiError(
-                "INVALID_STATUS",
-                "Trạng thái phải là Created, InTransit, AtHub, Delivered hoặc Failed."
-            )
+        var updatedAt = response.UpdatedAt.ToDateTimeOffset();
+
+        var message = new ShipmentStatusMessage(
+            response.TrackingCode,
+            response.Status,
+            currentLocation,
+            updatedAt
         );
-    }
 
-    var shipment = await repository.GetByTrackingCodeAsync(trackingCode);
+        await hubContext.Clients
+            .Group(ShipmentGroups.ForTrackingCode(response.TrackingCode))
+            .SendAsync(
+                "ShipmentStatusChanged",
+                message,
+                cancellationToken
+            );
 
-    if (shipment is null)
-    {
-        return Results.NotFound(
-            new ApiError(
-                "SHIPMENT_NOT_FOUND",
-                "Không tìm thấy bưu gửi."
+        return Results.Ok(new
+        {
+            message = "Cập nhật trạng thái bưu gửi thành công.",
+            shipment = new ShipmentDto(
+                response.TrackingCode,
+                response.SenderName,
+                response.RecipientName,
+                response.Status,
+                currentLocation,
+                response.CreatedAt.ToDateTimeOffset()
             )
-        );
+        });
     }
-
-    var updatedAt = DateTimeOffset.UtcNow;
-
-    shipment.Status = normalizedStatus;
-
-    if (!string.IsNullOrWhiteSpace(request.Location))
+    catch (RpcException exception)
     {
-        shipment.CurrentLocation = request.Location.Trim();
+        return exception.StatusCode switch
+        {
+            StatusCode.InvalidArgument =>
+                Results.BadRequest(
+                    new ApiError("INVALID_STATUS", exception.Status.Detail)
+                ),
+
+            StatusCode.NotFound =>
+                Results.NotFound(
+                    new ApiError("SHIPMENT_NOT_FOUND", exception.Status.Detail)
+                ),
+
+            StatusCode.DeadlineExceeded =>
+                Results.Json(
+                    new ApiError("GRPC_TIMEOUT", "Dịch vụ cập nhật quá thời gian chờ."),
+                    statusCode: 504
+                ),
+
+            StatusCode.Unavailable =>
+                Results.Json(
+                    new ApiError("GRPC_UNAVAILABLE", "Dịch vụ gRPC hiện không khả dụng."),
+                    statusCode: 503
+                ),
+
+            _ =>
+                Results.Json(
+                    new ApiError("GRPC_ERROR", "Có lỗi xảy ra khi cập nhật bưu gửi."),
+                    statusCode: 502
+                )
+        };
     }
-
-    var shipmentEvent = new ShipmentEvent
-    {
-        TrackingCode = shipment.TrackingCode,
-        Status = normalizedStatus,
-        Location = shipment.CurrentLocation,
-        OccurredAt = updatedAt
-    };
-
-    // Lưu trạng thái mới và lịch sử vào cùng một lần SaveChanges.
-    await repository.UpdateStatusAsync(shipment, shipmentEvent);
-
-    var message = new ShipmentStatusMessage(
-        shipment.TrackingCode,
-        shipment.Status,
-        shipment.CurrentLocation,
-        updatedAt
-    );
-
-    // Chỉ gửi thông báo đến khách hàng theo dõi đúng mã bưu gửi.
-    await hubContext.Clients
-        .Group(ShipmentGroups.ForTrackingCode(shipment.TrackingCode))
-        .SendAsync("ShipmentStatusChanged", message);
-
-    return Results.Ok(new
-    {
-        message = "Cập nhật trạng thái bưu gửi thành công.",
-        shipment = new ShipmentDto(
-            shipment.TrackingCode,
-            shipment.SenderName,
-            shipment.RecipientName,
-            shipment.Status,
-            shipment.CurrentLocation,
-            shipment.CreatedAt
-        )
-    });
 });
+
 
 // 6. Endpoint kết nối SignalR.
 app.MapHub<ShipmentHub>("/hubs/shipments");

@@ -19,6 +19,24 @@ services:
     networks:
       - shipment-network
 
+  shipment-grpc:
+    image: shipment-grpc:dev
+    build:
+      context: .
+      dockerfile: src/Shipment.GrpcService/Dockerfile
+    container_name: shipment-grpc
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__TrackingDatabase: "Host=postgres;Port=5432;Database=${POSTGRES_DB:-shipment_tracking};Username=${POSTGRES_USER:-shipment_user};Password=${POSTGRES_PASSWORD:?Please set POSTGRES_PASSWORD in .env}"
+    expose:
+      - "5264"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - shipment-network
+
   tracking-api:
     image: shipment-tracking-api:dev
     build:
@@ -30,9 +48,12 @@ services:
       ASPNETCORE_ENVIRONMENT: Production
       ASPNETCORE_HTTP_PORTS: "8080"
       ConnectionStrings__TrackingDatabase: "Host=postgres;Port=5432;Database=${POSTGRES_DB:-shipment_tracking};Username=${POSTGRES_USER:-shipment_user};Password=${POSTGRES_PASSWORD:?Please set POSTGRES_PASSWORD in .env}"
+      Grpc__ShipmentServiceUrl: "http://shipment-grpc:5264"
     depends_on:
       postgres:
         condition: service_healthy
+      shipment-grpc:
+        condition: service_started
     ports:
       - "5100:8080"
     networks:

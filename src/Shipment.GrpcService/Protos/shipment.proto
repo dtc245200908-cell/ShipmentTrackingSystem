@@ -1,0 +1,29 @@
+
+syntax = "proto3";
+
+option csharp_namespace = "Shipment.Contracts";
+
+package shipment.v1;
+
+import "google/protobuf/timestamp.proto";
+
+service ShipmentStatusService {
+  rpc UpdateShipmentStatus (UpdateShipmentStatusRequest)
+      returns (UpdateShipmentStatusResponse);
+}
+
+message UpdateShipmentStatusRequest {
+  string tracking_code = 1;
+  string status = 2;
+  string location = 3;
+}
+
+message UpdateShipmentStatusResponse {
+  string tracking_code = 1;
+  string sender_name = 2;
+  string recipient_name = 3;
+  string status = 4;
+  string current_location = 5;
+  google.protobuf.Timestamp created_at = 6;
+  google.protobuf.Timestamp updated_at = 7;
+}

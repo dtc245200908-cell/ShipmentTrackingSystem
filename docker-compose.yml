@@ -19,6 +19,26 @@ services:
     networks:
       - shipment-network
 
+  rabbitmq:
+    image: rabbitmq:4-management
+    container_name: shipment-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-shipment_user}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:?Please set RABBITMQ_DEFAULT_PASS in .env}
+    volumes:
+      - shipment_rabbitmq_data:/var/lib/rabbitmq
+    ports:
+      - "${RABBITMQ_AMQP_PORT:-5672}:5672"
+      - "${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - shipment-network
+
   shipment-grpc:
     image: shipment-grpc:dev
     build:
@@ -49,11 +69,18 @@ services:
       ASPNETCORE_HTTP_PORTS: "8080"
       ConnectionStrings__TrackingDatabase: "Host=postgres;Port=5432;Database=${POSTGRES_DB:-shipment_tracking};Username=${POSTGRES_USER:-shipment_user};Password=${POSTGRES_PASSWORD:?Please set POSTGRES_PASSWORD in .env}"
       Grpc__ShipmentServiceUrl: "http://shipment-grpc:5264"
+      RabbitMQ__HostName: rabbitmq
+      RabbitMQ__Port: "5672"
+      RabbitMQ__UserName: ${RABBITMQ_DEFAULT_USER:-shipment_user}
+      RabbitMQ__Password: ${RABBITMQ_DEFAULT_PASS:?Please set RABBITMQ_DEFAULT_PASS in .env}
+      RabbitMQ__VirtualHost: /
     depends_on:
       postgres:
         condition: service_healthy
       shipment-grpc:
         condition: service_started
+      rabbitmq:
+        condition: service_healthy
     ports:
       - "5100:8080"
     networks:
@@ -84,3 +111,5 @@ networks:
 volumes:
   shipment_postgres_data:
     name: shipment_postgres_data
+  shipment_rabbitmq_data:
+    name: shipment_rabbitmq_data

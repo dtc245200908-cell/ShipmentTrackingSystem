@@ -5,7 +5,9 @@ using Tracking.Application.Interfaces;
 using Tracking.Domain.Entities;
 using ShipmentEntity = Tracking.Domain.Entities.Shipment;
 using Tracking.Infrastructure.Data;
+using Tracking.Infrastructure.Messaging;
 using Tracking.Infrastructure.Repositories;
+using Shared.Contracts;
 using Grpc.Core;
 using Grpc.Net.Client;
 using ShipmentStatusGrpcClient =
@@ -30,6 +32,7 @@ builder.Services.AddDbContext<TrackingDbContext>(options =>
     options.UseNpgsql(connectionString));
 
 builder.Services.AddScoped<IShipmentRepository, ShipmentRepository>();
+builder.Services.AddSingleton<IShipmentEventPublisher, RabbitMqShipmentEventPublisher>();
 
 // Đăng ký kết nối đến Shipment gRPC Server.
 var grpcAddress =
@@ -182,6 +185,7 @@ app.MapPost(
         UpdateShipmentStatusRequest request,
         ShipmentStatusGrpcClient grpcClient,
         IHubContext<ShipmentHub> hubContext,
+        IShipmentEventPublisher eventPublisher,
         CancellationToken cancellationToken) =>
 {
     try
@@ -213,13 +217,23 @@ app.MapPost(
             updatedAt
         );
 
-        await hubContext.Clients
-            .Group(ShipmentGroups.ForTrackingCode(response.TrackingCode))
-            .SendAsync(
-                "ShipmentStatusChanged",
-                message,
-                cancellationToken
-            );
+        var signalRTask = SendSignalRAsync(
+            hubContext,
+            response.TrackingCode,
+            message,
+            cancellationToken
+        );
+        var publishTask = eventPublisher.PublishAsync(
+            new ShipmentStatusChangedEvent
+            {
+                TrackingCode = response.TrackingCode,
+                Status = response.Status,
+                Location = currentLocation,
+                OccurredAt = updatedAt
+            },
+            cancellationToken
+        );
+        await Task.WhenAll(signalRTask, publishTask);
 
         return Results.Ok(new
         {
@@ -274,6 +288,21 @@ app.MapPost(
 app.MapHub<ShipmentHub>("/hubs/shipments");
 
 app.Run();
+
+static async Task SendSignalRAsync(
+    IHubContext<ShipmentHub> hubContext,
+    string trackingCode,
+    ShipmentStatusMessage message,
+    CancellationToken cancellationToken)
+{
+    await hubContext.Clients
+        .Group(ShipmentGroups.ForTrackingCode(trackingCode))
+        .SendAsync(
+            "ShipmentStatusChanged",
+            message,
+            cancellationToken
+        );
+}
 
 // DTO yêu cầu tạo bưu gửi.
 record CreateShipmentRequest(

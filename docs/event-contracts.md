@@ -19,7 +19,7 @@ Sự kiện được phát khi trạng thái bưu gửi thay đổi.
 | EventId | Guid | Mã sự kiện |
 | TrackingCode | string | Mã theo dõi |
 | Status | string | Trạng thái mới |
-| Location | string | Vị trí xử lý |
+| Location | string? | Vị trí xử lý; có thể null nếu chưa xác định |
 | OccurredAt | DateTimeOffset | Thời điểm xảy ra sự kiện |
 
 ## 4. Ví dụ thông điệp JSON

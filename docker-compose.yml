@@ -86,6 +86,32 @@ services:
     networks:
       - shipment-network
 
+
+  notification-service:
+    image: notification-service:dev
+    build:
+      context: .
+      dockerfile: src/Notification.Service/Dockerfile
+    container_name: shipment-notification-service
+    restart: unless-stopped
+    environment:
+      DOTNET_ENVIRONMENT: Production
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_HTTP_PORTS: "8080"
+      RabbitMQ__HostName: rabbitmq
+      RabbitMQ__Port: "5672"
+      RabbitMQ__UserName: ${RABBITMQ_DEFAULT_USER:-shipment_user}
+      RabbitMQ__Password: ${RABBITMQ_DEFAULT_PASS:?Please set RABBITMQ_DEFAULT_PASS in .env}
+      RabbitMQ__VirtualHost: /
+      RabbitMQ__QueueName: notification.shipment-status
+    ports:
+      - "5300:8080"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - shipment-network
+
   shipment-web:
     image: shipment-web:dev
     build:

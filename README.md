@@ -1,12 +1,13 @@
+@'
 # ShipmentTrackingSystem
 
-**Hệ thống quản lý và theo dõi hành trình bưu gửi** được xây dựng bằng C# và .NET 10, áp dụng kiến trúc ứng dụng phân tán với REST API, gRPC, PostgreSQL và SignalR.
+**Hệ thống quản lý và theo dõi hành trình bưu gửi** được xây dựng bằng C# và .NET 10, áp dụng kiến trúc ứng dụng phân tán với REST API, gRPC, RabbitMQ, SignalR và PostgreSQL.
 
 ## 1. Giới thiệu
 
-ShipmentTrackingSystem hỗ trợ quản lý bưu gửi trong quá trình vận chuyển. Người dùng có thể tạo bưu gửi, tra cứu bằng mã theo dõi, cập nhật trạng thái và xem lịch sử vận chuyển.
+ShipmentTrackingSystem hỗ trợ quản lý bưu gửi trong quá trình vận chuyển. Hệ thống cho phép tạo bưu gửi, tra cứu bằng mã theo dõi, cập nhật trạng thái và xem lịch sử vận chuyển.
 
-Hệ thống sử dụng nhiều thành phần độc lập để xử lý nghiệp vụ, lưu trữ dữ liệu và truyền thông tin giữa các dịch vụ.
+Hệ thống được tổ chức thành nhiều thành phần độc lập, sử dụng REST API và gRPC cho xử lý nghiệp vụ, PostgreSQL để lưu trữ dữ liệu, RabbitMQ để truyền tải sự kiện và SignalR để gửi thông báo theo thời gian thực.
 
 ## 2. Công nghệ sử dụng
 
@@ -14,6 +15,7 @@ Hệ thống sử dụng nhiều thành phần độc lập để xử lý nghi�
 - ASP.NET Core Web API
 - Blazor Web App
 - gRPC và Protocol Buffers
+- RabbitMQ 4
 - SignalR
 - Entity Framework Core
 - PostgreSQL 17
@@ -22,7 +24,7 @@ Hệ thống sử dụng nhiều thành phần độc lập để xử lý nghi�
 
 ## 3. Kiến trúc hệ thống
 
-Các thành phần chính:
+### Các thành phần chính
 
 | Thành phần | Vai trò |
 |---|---|
@@ -32,43 +34,100 @@ Các thành phần chính:
 | `Tracking.Application` | Xử lý nghiệp vụ ứng dụng |
 | `Tracking.Domain` | Chứa các thực thể và quy tắc nghiệp vụ |
 | `Tracking.Infrastructure` | Truy cập cơ sở dữ liệu và triển khai hạ tầng |
-| `Notification.Service` | Thành phần dịch vụ thông báo |
-| `Customer.Client` | Ứng dụng phía khách hàng |
-| `Operator.Client` | Ứng dụng phía nhân viên vận hành |
-| `Shared.Contracts` | Chia sẻ các hợp đồng dữ liệu |
+| `Notification.Service` | Tiêu thụ sự kiện RabbitMQ và gửi thông báo qua SignalR |
+| `Operator.Client` | Ứng dụng console dành cho nhân viên vận hành |
+| `Customer.Client` | Ứng dụng console dành cho khách hàng theo dõi bưu gửi |
+| `Shared.Contracts` | Chia sẻ các hợp đồng dữ liệu giữa các thành phần |
 
 ### Luồng xử lý cập nhật trạng thái
 
-1. Client gửi yêu cầu cập nhật trạng thái đến `Tracking.Api`.
-2. REST API gọi `Shipment.GrpcService` thông qua gRPC.
-3. gRPC service kiểm tra yêu cầu và xử lý cập nhật dữ liệu.
-4. Thông tin bưu gửi và sự kiện vận chuyển được lưu trong PostgreSQL.
-5. Tracking API sử dụng SignalR để gửi thông báo cập nhật đến các client đang theo dõi bưu gửi.
+1. Nhân viên vận hành gửi yêu cầu cập nhật trạng thái bưu gửi đến `Tracking.Api`.
+2. `Tracking.Api` gọi `Shipment.GrpcService` thông qua gRPC.
+3. gRPC service kiểm tra trạng thái và xử lý nghiệp vụ cập nhật.
+4. Dữ liệu bưu gửi và lịch sử sự kiện được lưu trong PostgreSQL.
+5. Tracking API phát hành sự kiện cập nhật trạng thái lên RabbitMQ.
+6. `Notification.Service` tiêu thụ sự kiện từ RabbitMQ.
+7. Notification Service gửi thông báo đến các khách hàng đang theo dõi mã bưu gửi thông qua SignalR.
+8. `Customer.Client` nhận và hiển thị thông báo cập nhật theo thời gian thực.
+
+### Kiến trúc Pub/Sub
+
+- Exchange: `shipment.events`
+- Exchange type: `topic`
+- Queue: `notification.shipment-status`
+- Routing key: `shipment.status.changed`
+- Notification Service đăng ký nhận sự kiện từ queue.
+- Queue và exchange được khai báo dạng durable để hỗ trợ lưu giữ thông điệp khi subscriber tạm thời không hoạt động.
+
+RabbitMQ đảm nhiệm truyền tải sự kiện giữa các thành phần. SignalR đảm nhiệm gửi thông báo từ server đến client. Hai công nghệ có vai trò khác nhau và bổ trợ cho nhau.
 
 ## 4. Các chức năng chính
 
-- Tạo bưu gửi và sinh mã theo dõi.
-- Tra cứu bưu gửi bằng mã theo dõi.
-- Cập nhật trạng thái bưu gửi.
-- Kiểm tra dữ liệu đầu vào và xử lý lỗi nghiệp vụ.
-- Lưu thông tin bưu gửi và lịch sử sự kiện vận chuyển.
-- Giao tiếp giữa các dịch vụ bằng gRPC.
-- Cung cấp REST API cho client.
-- Cập nhật trạng thái theo thời gian thực thông qua SignalR.
-- Triển khai các dịch vụ bằng Docker Compose.
+### Quản lý bưu gửi
 
-## 5. Cổng truy cập
+- Tạo bưu gửi và sinh mã theo dõi.
+- Tra cứu thông tin bưu gửi bằng mã theo dõi.
+- Cập nhật trạng thái bưu gửi.
+- Lưu và xem lịch sử sự kiện vận chuyển.
+- Kiểm tra dữ liệu đầu vào và xử lý lỗi nghiệp vụ.
+
+### Giao tiếp giữa các dịch vụ
+
+- REST API cung cấp các endpoint nghiệp vụ.
+- gRPC xử lý yêu cầu cập nhật trạng thái.
+- RabbitMQ truyền tải sự kiện cập nhật trạng thái theo mô hình Pub/Sub.
+- Notification Service tiêu thụ sự kiện từ RabbitMQ.
+- SignalR gửi thông báo cập nhật theo thời gian thực.
+
+### Ứng dụng phía người dùng
+
+- Operator Client: tạo bưu gửi, xem thông tin và cập nhật trạng thái.
+- Customer Client: tra cứu bưu gửi, xem lịch sử vận chuyển và nhận thông báo realtime.
+- Customer Client hỗ trợ tự động kết nối lại SignalR và đăng ký lại mã bưu gửi sau khi kết nối được khôi phục.
+
+### Các trạng thái bưu gửi
+
+- `Created`
+- `InTransit`
+- `AtHub`
+- `Delivered`
+- `Failed`
+
+## 5. REST API
+
+Các endpoint chính:
+
+| Phương thức | Endpoint | Chức năng |
+|---|---|---|
+| POST | `/shipments` | Tạo bưu gửi |
+| GET | `/shipments/{trackingCode}` | Tra cứu bưu gửi |
+| POST | `/shipments/{trackingCode}/events` | Cập nhật trạng thái bưu gửi |
+| GET | `/shipments/{trackingCode}/history` | Xem lịch sử vận chuyển |
+
+Địa chỉ API khi chạy bằng Docker Compose:
+
+`http://localhost:5100`
+
+## 6. Cổng truy cập và dịch vụ
 
 | Thành phần | Địa chỉ |
 |---|---|
-| Shipment Web | http://localhost:5200 |
-| Tracking API | http://localhost:5100 |
-| PostgreSQL | localhost:5433 |
+| Shipment Web | `http://localhost:5200` |
+| Tracking API | `http://localhost:5100` |
+| PostgreSQL | `localhost:5433` |
+| RabbitMQ AMQP | `localhost:5673` |
+| RabbitMQ Management UI | `http://localhost:15673` |
+| Notification Service | `http://localhost:5300` |
+| SignalR Hub | `/hubs/shipments` |
 | Shipment gRPC Service | `shipment-grpc:5264` trong Docker network |
 
-Lưu ý: gRPC service sử dụng HTTP/2. Địa chỉ `shipment-grpc:5264` là địa chỉ nội bộ giữa các container trong Docker Compose.
+Lưu ý:
 
-## 6. Cấu trúc solution
+- gRPC service sử dụng HTTP/2 và được các container gọi qua Docker network.
+- Notification Service cung cấp SignalR Hub tại `/hubs/shipments`.
+- Hai ứng dụng console Operator Client và Customer Client được chạy riêng, không phải dịch vụ web được publish trong Docker Compose.
+
+## 7. Cấu trúc solution
 
 ```text
 ShipmentTrackingSystem/
@@ -92,102 +151,3 @@ ShipmentTrackingSystem/
 ├── docker-compose.yml
 ├── ShipmentTrackingSystem.slnx
 └── README.md
-```
-
-## 7. Cài đặt và chạy hệ thống bằng Docker Compose
-
-### Yêu cầu
-
-- Windows 10/11
-- .NET 10 SDK
-- Docker Desktop
-- Git
-
-### Cấu hình môi trường
-
-Tạo file `.env` tại thư mục gốc dự án:
-
-```env
-POSTGRES_DB=shipment_tracking
-POSTGRES_USER=shipment_user
-POSTGRES_PASSWORD=THAY_BANG_MAT_KHAU_RIENG
-```
-
-Không chia sẻ hoặc commit file `.env` lên GitHub.
-
-### Khởi chạy
-
-Mở PowerShell tại thư mục dự án:
-
-```powershell
-docker compose up -d --build
-```
-
-Kiểm tra trạng thái container:
-
-```powershell
-docker compose ps
-```
-
-Theo dõi log:
-
-```powershell
-docker compose logs -f
-```
-
-Truy cập website:
-
-http://localhost:5200
-
-### Một số lệnh Docker hữu ích
-
-```powershell
-docker compose restart
-docker compose stop
-docker compose start
-```
-
-## 8. Build và kiểm thử
-
-Khôi phục các package:
-
-```powershell
-dotnet restore .\ShipmentTrackingSystem.slnx
-```
-
-Build toàn bộ solution:
-
-```powershell
-dotnet build .\ShipmentTrackingSystem.slnx
-```
-
-Chạy kiểm thử:
-
-```powershell
-dotnet test .\ShipmentTrackingSystem.slnx
-```
-
-**Kết quả kiểm tra đã thực hiện trong quá trình phát triển:**
-
-- Build solution thành công.
-- 3/3 test projects chạy thành công.
-- Không có test thất bại hoặc bị bỏ qua trong lần kiểm thử đã ghi nhận.
-- Đã kiểm tra luồng REST API gọi gRPC và lưu dữ liệu PostgreSQL trong môi trường Docker.
-
-## 9. Dữ liệu PostgreSQL
-
-Dữ liệu PostgreSQL được lưu trong Docker named volume:
-
-```text
-shipment_postgres_data
-```
-
-**Lưu ý:** Không sử dụng `docker compose down -v` hoặc xóa volume nếu muốn giữ dữ liệu bưu gửi.
-
-## 10. Repository
-
-GitHub: https://github.com/dtc245200908-cell/ShipmentTrackingSystem
-
-Nhánh phát triển chính: `main`
-
-Dự án được phát triển theo từng giai đoạn, bổ sung dần các thành phần của hệ thống phân tán như REST API, cơ sở dữ liệu PostgreSQL, SignalR, Docker và gRPC.

@@ -27,20 +27,15 @@ using var http = new HttpClient
     BaseAddress = new Uri(apiBaseUrl)
 };
 
-Console.WriteLine("\nDang tra cuu buu gui...");
-
 try
 {
+    // 1. Tra cứu thông tin bưu gửi.
     var response = await http.GetAsync(
         $"/shipments/{Uri.EscapeDataString(trackingCode)}");
 
     if (!response.IsSuccessStatusCode)
     {
-        var error = await response.Content
-            .ReadFromJsonAsync<ApiError>();
-
-        Console.WriteLine($"\nLoi HTTP: {(int)response.StatusCode}");
-        Console.WriteLine($"{error?.Code}: {error?.Message}");
+        await DisplayApiError(response);
         return;
     }
 
@@ -53,18 +48,31 @@ try
         return;
     }
 
-    Console.WriteLine("\n================================");
-    Console.WriteLine("       THONG TIN BUU GUI");
-    Console.WriteLine("================================");
-    Console.WriteLine($"Ma theo doi: {shipment.TrackingCode}");
-    Console.WriteLine($"Nguoi gui: {shipment.SenderName}");
-    Console.WriteLine($"Nguoi nhan: {shipment.RecipientName}");
-    Console.WriteLine($"Trang thai: {shipment.Status}");
-    Console.WriteLine(
-        $"Vi tri hien tai: {shipment.CurrentLocation ?? "Chua cap nhat"}");
-    Console.WriteLine($"Thoi diem tao: {shipment.CreatedAt}");
-    Console.WriteLine("================================");
+    Console.WriteLine("\n===== THONG TIN BUU GUI =====");
+    DisplayShipment(shipment);
 
+    // 2. Lấy lịch sử trạng thái.
+    var history = await http.GetFromJsonAsync<List<ShipmentEventDto>>(
+        $"/shipments/{Uri.EscapeDataString(trackingCode)}/history");
+
+    Console.WriteLine("\n===== LICH SU BUU GUI =====");
+
+    if (history is null || history.Count == 0)
+    {
+        Console.WriteLine("Chua co lich su trang thai.");
+    }
+    else
+    {
+        foreach (var item in history)
+        {
+            Console.WriteLine(
+                $"{item.OccurredAt:yyyy-MM-dd HH:mm:ss} | " +
+                $"{item.Status} | " +
+                $"{item.Location ?? "Chua cap nhat"}");
+        }
+    }
+
+    // 3. Kết nối SignalR.
     var notificationUrl = args.Length > 2
         ? args[2]
         : "http://localhost:5300";
@@ -86,6 +94,18 @@ try
             Console.WriteLine($"Thoi diem: {notification.OccurredAt}");
             Console.WriteLine("=========================");
         });
+
+    // Tự đăng ký lại khi SignalR kết nối thành công trở lại.
+    connection.Reconnected += async _ =>
+    {
+        Console.WriteLine("\nSignalR da ket noi lai.");
+
+        await connection.InvokeAsync(
+            "SubscribeToShipment",
+            trackingCode);
+
+        Console.WriteLine("Da dang ky lai theo doi buu gui.");
+    };
 
     await connection.StartAsync();
 
@@ -109,6 +129,25 @@ catch (Exception ex)
     Console.WriteLine(ex.Message);
 }
 
+static void DisplayShipment(ShipmentDto shipment)
+{
+    Console.WriteLine($"Ma theo doi: {shipment.TrackingCode}");
+    Console.WriteLine($"Nguoi gui: {shipment.SenderName}");
+    Console.WriteLine($"Nguoi nhan: {shipment.RecipientName}");
+    Console.WriteLine($"Trang thai: {shipment.Status}");
+    Console.WriteLine(
+        $"Vi tri: {shipment.CurrentLocation ?? "Chua cap nhat"}");
+    Console.WriteLine($"Thoi diem tao: {shipment.CreatedAt}");
+}
+
+static async Task DisplayApiError(HttpResponseMessage response)
+{
+    var error = await response.Content.ReadFromJsonAsync<ApiError>();
+
+    Console.WriteLine($"\nLoi HTTP: {(int)response.StatusCode}");
+    Console.WriteLine($"{error?.Code}: {error?.Message}");
+}
+
 record ShipmentDto(
     string TrackingCode,
     string SenderName,
@@ -118,9 +157,12 @@ record ShipmentDto(
     DateTimeOffset CreatedAt
 );
 
-record ApiError(
-    string Code,
-    string Message
+record ShipmentEventDto(
+    long Id,
+    string TrackingCode,
+    string Status,
+    string? Location,
+    DateTimeOffset OccurredAt
 );
 
 record ShipmentStatusChangedEvent(
@@ -129,4 +171,9 @@ record ShipmentStatusChangedEvent(
     string Status,
     string? Location,
     DateTimeOffset OccurredAt
+);
+
+record ApiError(
+    string Code,
+    string Message
 );

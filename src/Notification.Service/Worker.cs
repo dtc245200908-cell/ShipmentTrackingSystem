@@ -128,6 +128,24 @@ public sealed class Worker(
             }
         };
 
+        await channel.ExchangeDeclareAsync(
+            "shipment.events",
+            ExchangeType.Topic,
+            durable: true,
+            autoDelete: false,
+            cancellationToken: stoppingToken);
+        await channel.QueueDeclareAsync(
+            queueName,
+            durable: true,
+            exclusive: false,
+            autoDelete: false,
+            cancellationToken: stoppingToken);
+        await channel.QueueBindAsync(
+            queueName,
+            "shipment.events",
+            "shipment.status.changed",
+            cancellationToken: stoppingToken);
+
         await channel.BasicConsumeAsync(
             queue: queueName,
             autoAck: false,
